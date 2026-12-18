@@ -70,6 +70,18 @@
   var anim = null, parts = [], dirty = true, paused = false, adBusy = false, adActive = false;
   var stuck = false, stuckReported = false;
   var lay = null, btns = [], winBtn = null;
+  var inset = { t: 0, r: 0, b: 0, l: 0 };
+  function readInsets() { // notch / home-indicator safe areas
+    try {
+      var p = document.createElement('div');
+      p.style.cssText = 'position:fixed;left:0;top:0;width:0;height:0;visibility:hidden;pointer-events:none;' +
+        'padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)';
+      document.body.appendChild(p);
+      var cs = getComputedStyle(p);
+      inset = { t: parseFloat(cs.paddingTop) || 0, r: parseFloat(cs.paddingRight) || 0, b: parseFloat(cs.paddingBottom) || 0, l: parseFloat(cs.paddingLeft) || 0 };
+      document.body.removeChild(p);
+    } catch (e) {}
+  }
   var lastT = 0, winAt = 0, wonGain = 0;
   var cache = null; // pre-generated next level
 
@@ -312,17 +324,19 @@
     var r = Math.min(window.devicePixelRatio || 1, 2);
     if (w === W && h === H && r === dpr) return;
     W = w; H = h; dpr = r;
-    makeDeco();
+    makeDeco(); readInsets();
     cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr);
     if (tubes.length) layout();
     dirty = true;
   }
   function layout() {
     var T = tubes.length;
-    var top = Math.max(64, Math.min(100, H * 0.12));
-    var bot = Math.max(80, Math.min(112, H * 0.14));
-    var extra = (P && P.hidden) ? 20 : 0;
-    var ax = 10, ay = top + extra, aw = W - 20, ah = H - top - bot - extra;
+    var compact = H < 480; // landscape phones / very short windows
+    var top = compact ? 38 + inset.t * 0.5 : Math.max(64, Math.min(100, H * 0.12)) + inset.t;
+    var bot = (compact ? 54 : Math.max(80, Math.min(112, H * 0.14))) + inset.b;
+    var extra = (P && P.hidden) ? (compact ? 16 : 20) : 0;
+    var sx = Math.max(10, Math.max(inset.l, inset.r) + 4);
+    var ax = sx, ay = top + extra, aw = W - sx * 2, ah = H - top - bot - extra;
     var best = null, per, rows;
     for (per = 1; per <= T; per++) {
       rows = Math.ceil(T / per);
@@ -345,7 +359,7 @@
         out.push({ x: x, y: y0 + r * (th + gy), w: tw, h: th, cx: x + tw / 2 });
       }
     }
-    lay = { tubes: out, d: d, top: top, bot: bot };
+    lay = { tubes: out, d: d, top: top, bot: bot, compact: compact, extra: extra };
   }
 
   /* ---------- Drawing ---------- */
@@ -362,6 +376,12 @@
     ctx.font = (weight || 700) + ' ' + size + 'px ' + FONT;
     ctx.fillStyle = color; ctx.textAlign = align || 'center'; ctx.textBaseline = 'middle';
     ctx.fillText(s, x, y);
+  }
+  function fitText(s, x, y, size, color, align, weight, maxW) {
+    ctx.font = (weight || 700) + ' ' + size + 'px ' + FONT;
+    var w = ctx.measureText(s).width;
+    if (w > maxW) size = Math.max(8, size * maxW / w);
+    text(s, x, y, size, color, align, weight);
   }
   function makeDeco() {
     deco = [];
@@ -534,11 +554,17 @@
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     background();
     btns = []; winBtn = null;
-    var topH = lay.top;
-    text('Level ' + level, W / 2, topH * 0.42, Math.min(30, topH * 0.4), TEXT, 'center', 800);
-    text('Moves ' + moves, 16, topH * 0.42, 15, MUTED, 'left', 600);
-    text('Score ' + save.score, W - 16, topH * 0.42, 15, MUTED, 'right', 600);
-    if (P && P.hidden) text('Mystery level: only the top ball shows its colour', W / 2, topH * 0.82, 13, ACCENT, 'center', 600);
+    var topH = lay.top, cmp = lay.compact;
+    var hy = cmp ? topH * 0.5 + inset.t * 0.25 : topH * 0.42 + inset.t * 0.5;
+    var hx = Math.max(16, Math.max(inset.l, inset.r) + 6), hs = Math.min(15, Math.max(12, topH * 0.3));
+    var sideW = Math.max(60, (W - 2 * hx) / 2 - 80);
+    text('Level ' + level, W / 2, hy, cmp ? 18 : Math.min(30, (topH - inset.t) * 0.4), TEXT, 'center', 800);
+    fitText('Moves ' + moves, hx, hy, hs, MUTED, 'left', 600, sideW);
+    fitText('Score ' + save.score, W - hx, hy, hs, MUTED, 'right', 600, sideW);
+    if (P && P.hidden) {
+      var my = cmp ? topH + lay.extra * 0.45 : topH - 14 + inset.t * 0;
+      fitText('Mystery level: only the top ball shows its colour', W / 2, my, 13, ACCENT, 'center', 600, W - 24);
+    }
 
     for (var i = 0; i < tubes.length; i++) drawTube(i);
     if (anim) {
@@ -549,7 +575,7 @@
     }
 
     // Bottom controls: only controls that can be used right now are drawn.
-    var by = H - lay.bot, bh = Math.min(60, lay.bot - 20);
+    var by = H - lay.bot, bh = Math.min(60, lay.bot - inset.b - (lay.compact ? 12 : 20));
     var list = [];
     if (state === 'play') {
       if (hist.length && !anim) list.push({ id: 'undo', label: 'Undo' });
@@ -560,10 +586,10 @@
     var tot = n * bw + (n - 1) * gap, bx = (W - tot) / 2;
     for (var j = 0; j < n; j++) {
       var b = list[j];
-      button(b.id, b.label, b.sub, bx + j * (bw + gap), by + (lay.bot - bh) / 2, bw, bh, b.primary);
+      button(b.id, b.label, b.sub, bx + j * (bw + gap), by + (lay.bot - inset.b - bh) / 2, bw, bh, b.primary);
     }
     if (stuck && state === 'play') {
-      text('No moves left. Undo, restart or add a tube.', W / 2, by - 14, 15, ACCENT, 'center', 700);
+      fitText('No moves left. Undo, restart or add a tube.', W / 2, by - (lay.compact ? 8 : 14), 15, ACCENT, 'center', 700, W - 24);
     }
 
     // Confetti
@@ -577,7 +603,9 @@
     if (state === 'won') {
       var age = Math.min(1, (performance.now() - winAt) / 350);
       ctx.fillStyle = 'rgba(28,14,48,' + (0.6 * age) + ')'; ctx.fillRect(0, 0, W, H);
-      var pw = Math.min(320, W - 40), ph = 232, px = (W - pw) / 2, py = H * 0.5 - ph / 2 - 10 + (1 - age) * 24;
+      var pw = Math.min(320, W - 40), ph = 232, px = (W - pw) / 2, py = H * 0.5 - ph / 2 + 14 + (1 - age) * 24;
+      var sc = Math.min(1, (H - 16) / 272); // shrink panel on short screens
+      ctx.save(); ctx.translate(W / 2, H / 2); ctx.scale(sc, sc); ctx.translate(-W / 2, -H / 2);
       ctx.globalAlpha = age;
       var bc = [0, 4, 8];
       for (var bi = 0; bi < 3; bi++) ball(W / 2 + (bi - 1) * 62, py + 8, 21, bc[bi], true, true);
@@ -590,7 +618,8 @@
       rr(nb.x, nb.y, nb.w, nb.h, 27); ctx.fillStyle = ACCENT; ctx.fill();
       text('Next level', W / 2, nb.y + nb.h / 2, 20, INK, 'center', 800);
       ctx.globalAlpha = 1;
-      winBtn = nb;
+      ctx.restore();
+      winBtn = { id: 'next', x: W / 2 + (nb.x - W / 2) * sc, y: H / 2 + (nb.y - H / 2) * sc, w: nb.w * sc, h: nb.h * sc };
     }
 
     if (paused) {
